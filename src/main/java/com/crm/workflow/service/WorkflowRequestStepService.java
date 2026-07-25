@@ -15,6 +15,8 @@ public interface WorkflowRequestStepService {
 
     Optional<WorkflowRequestStep> findById(UUID requestStepId);
 
+    Optional<UUID> findRequestIdByStepId(UUID requestStepId);
+
     List<WorkflowRequestStep> findByRequestIdOrderByStepOrderAsc(UUID requestId);
 
     List<WorkflowRequestStep> findByRequestIdAndStepOrder(UUID requestId, Integer stepOrder);

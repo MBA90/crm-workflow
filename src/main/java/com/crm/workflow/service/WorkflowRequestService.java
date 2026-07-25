@@ -14,6 +14,8 @@ public interface WorkflowRequestService {
 
     Optional<WorkflowRequest> findById(UUID requestId);
 
+    Optional<WorkflowRequest> findByIdForUpdate(UUID requestId);
+
     List<WorkflowRequest> findByOverallStatusIn(Collection<OverallStatus> overallStatuses);
 
     boolean existsByEntityTypeAndEntityIdAndOverallStatusIn(

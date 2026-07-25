@@ -37,6 +37,12 @@ public class WorkflowRequestStepServiceImpl implements WorkflowRequestStepServic
 
     @Override
     @Transactional(readOnly = true)
+    public Optional<UUID> findRequestIdByStepId(UUID requestStepId) {
+        return requestStepRepository.findRequestIdByStepId(requestStepId);
+    }
+
+    @Override
+    @Transactional(readOnly = true)
     public List<WorkflowRequestStep> findByRequestIdOrderByStepOrderAsc(UUID requestId) {
         return requestStepRepository.findByRequestIdOrderByStepOrderAsc(requestId);
     }

@@ -121,9 +121,9 @@ actions.
      │                            │  REJECTED (+ WORKFLOW_REJECTED)  │
 ```
 
-1. **Create.** A caller creates a request against a specific `definitionId`, supplying the entity type,
-   optional entity id, action, opaque payload, and the requester's id and name. The engine verifies the
-   definition's action matches the request's action, and stores the request as `DRAFT`.
+1. **Create.** A caller creates a request supplying the entity type, optional entity id, action, opaque
+   payload, and the requester's id and name. The engine resolves the **active** definition for that entity
+   type + action (no definition id is passed in), binds the request to it, and stores the request as `DRAFT`.
 2. **Submit.** On submit, the engine loads the definition's steps (ordered by step order) and **snapshots**
    them onto the request as request steps. Each step's SLA due-at is computed as *submit time + the step's
    SLA hours*. Steps at the first (lowest) order become `ACTIVE`; the rest become `PENDING`. The request
@@ -147,7 +147,7 @@ actions.
 | **Workflow Request** | A single action awaiting approval: its definition, entity type, optional entity id, action, opaque JSON payload, overall status, current step pointer, requester id/name, and timestamps. |
 | **Request Step** | A per-request snapshot of a definition step, carrying its own status, SLA due-at, and the decider snapshot once decided. |
 | **Step Decision** | One approver's vote (approved or rejected) on a request step, unique per step + approver. |
-| **Approval History** | An append-only record of a status transition — request id, optional step id, actor id/name, from/to status, optional comment, and timestamp. |
+| **Approval History** | An append-only record of a status transition — request id, optional step id, actor id/name, from/to status, and timestamp. |
 | **Outbox Event** | A row written when a request reaches `APPROVED` or `REJECTED`, carrying an event type and a JSON payload, for downstream consumption. |
 
 ### Relationship at a glance
@@ -249,7 +249,7 @@ external broker and marks them published is not part of this service today.**
 ## 11. Audit Trail
 
 Every meaningful transition is written to the **`approval_history`** table as a new row: the request id, the
-optional request-step id, the actor's id and name, the from- and to-status, an optional comment, and the
+optional request-step id, the actor's id and name, the from- and to-status, and the
 timestamp. History rows are only ever inserted — creation, submission, each step decision, step activation,
 and each terminal outcome all append their own entry — producing an append-only, time-ordered record of how
 each request was decided.
@@ -272,7 +272,7 @@ each request was decided.
 
 | Method & path | Purpose |
 |---------------|---------|
-| `POST /` | Create a request in `DRAFT` against a given definition. |
+| `POST /` | Create a request in `DRAFT`; the active definition for the request's entity type + action is resolved automatically. |
 | `POST /{requestId}/submit` | Submit a draft: snapshot steps, activate the first order, move to `IN_PROGRESS`. |
 | `GET /{requestId}` | Fetch a request and its steps. |
 | `GET /?statuses=` | List requests filtered by overall status. |

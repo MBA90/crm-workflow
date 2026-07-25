@@ -24,7 +24,6 @@
             <column name="to_status" type="VARCHAR(20)">
                 <constraints nullable="false"/>
             </column>
-            <column name="comment" type="TEXT"/>
             <column name="occurred_at" type="TIMESTAMP" defaultValueComputed="now()">
                 <constraints nullable="false"/>
             </column>
