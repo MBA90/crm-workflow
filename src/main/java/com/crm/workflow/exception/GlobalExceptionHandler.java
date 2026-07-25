@@ -1,5 +1,6 @@
 package com.crm.workflow.exception;
 
+import org.springframework.dao.DataIntegrityViolationException;
 import org.springframework.http.HttpStatus;
 import org.springframework.http.ProblemDetail;
 import org.springframework.web.bind.MethodArgumentNotValidException;
@@ -36,6 +37,14 @@ public class GlobalExceptionHandler {
     @ExceptionHandler(InvalidWorkflowRequestException.class)
     public ProblemDetail handleInvalid(InvalidWorkflowRequestException ex) {
         return ProblemDetail.forStatusAndDetail(HttpStatus.BAD_REQUEST, ex.getMessage());
+    }
+
+    @ExceptionHandler(DataIntegrityViolationException.class)
+    public ProblemDetail handleConflict(DataIntegrityViolationException ex) {
+        // Backstop for concurrency races that slip past application checks (e.g. a second in-flight
+        // request for the same entity, or a duplicate vote). The DB constraint is the source of truth.
+        return ProblemDetail.forStatusAndDetail(HttpStatus.CONFLICT,
+                "The operation conflicts with the current state of the resource; please retry.");
     }
 
     @ExceptionHandler(MethodArgumentNotValidException.class)
