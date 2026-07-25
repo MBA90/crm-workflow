@@ -1,6 +1,5 @@
 package com.crm.workflow.service.impl;
 
-import com.crm.workflow.domain.ApprovalHistory;
 import com.crm.workflow.domain.OutboxEvent;
 import com.crm.workflow.domain.WorkflowDefinition;
 import com.crm.workflow.domain.WorkflowDefinitionStep;
@@ -15,6 +14,7 @@ import com.crm.workflow.domain.enums.RequestStepStatus;
 import com.crm.workflow.dto.request.WorkflowRequestCreateRequest;
 import com.crm.workflow.dto.request.WorkflowRequestStepDecisionRequest;
 import com.crm.workflow.dto.WorkflowRequestDto;
+import com.crm.workflow.event.WorkflowTransitionEvent;
 import com.crm.workflow.exception.InvalidWorkflowRequestException;
 import com.crm.workflow.exception.WorkflowDefinitionNotFoundException;
 import com.crm.workflow.exception.WorkflowRequestNotFoundException;
@@ -25,6 +25,7 @@ import com.crm.workflow.service.*;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.fasterxml.jackson.databind.node.ObjectNode;
 import lombok.RequiredArgsConstructor;
+import org.springframework.context.ApplicationEventPublisher;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
@@ -49,25 +50,21 @@ public class WorkflowRequestServiceFacadeImpl implements WorkflowRequestServiceF
     private final WorkflowDefinitionService definitionService;
     private final WorkflowDefinitionStepService definitionStepService;
     private final WorkflowStepDecisionService stepDecisionService;
-    private final ApprovalHistoryService historyService;
     private final OutboxEventService outboxService;
     private final WorkflowRequestMapper requestMapper;
     private final WorkflowRequestStepMapper requestStepMapper;
     private final ObjectMapper objectMapper;
+    private final ApplicationEventPublisher events;
 
     @Override
     public WorkflowRequestDto create(WorkflowRequestCreateRequest createRequest) {
-        WorkflowDefinition definition = definitionService.findById(createRequest.definitionId())
-                .orElseThrow(() -> new WorkflowDefinitionNotFoundException(createRequest.definitionId()));
-
-        if (definition.getAction() != createRequest.action()) {
-            throw new InvalidWorkflowRequestException(
-                    "Definition action (" + definition.getAction() + ") does not match request action (" + createRequest.action() + ")");
-        }
+        WorkflowDefinition definition = definitionService
+                .findByEntityTypeAndActionAndActiveTrue(createRequest.entityType(), createRequest.action())
+                .orElseThrow(() -> new WorkflowDefinitionNotFoundException(createRequest.entityType(), createRequest.action()));
 
         WorkflowRequest request = new WorkflowRequest();
         request.setDefinitionId(definition.getDefinitionId());
-        request.setEntityType(createRequest.entityType());
+        request.setEntityType(createRequest.entityType().name());
         request.setEntityId(createRequest.entityId());
         request.setAction(createRequest.action());
         request.setPayload(createRequest.payload());
@@ -76,29 +73,30 @@ public class WorkflowRequestServiceFacadeImpl implements WorkflowRequestServiceF
         request.setRequesterName(createRequest.requesterName());
 
         request = requestService.save(request);
-        recordHistory(request.getRequestId(), null, request.getRequestedBy(), request.getRequesterName(),
-                null, OverallStatus.DRAFT.name(), null, request.getCreatedAt());
+        events.publishEvent(WorkflowTransitionEvent.created(request));
 
         return requestMapper.toDto(request, List.of());
     }
 
     @Override
     public WorkflowRequestDto submit(UUID requestId) {
-        WorkflowRequest request = findOrThrow(requestId);
+        // Lock the request so a draft can't be submitted twice concurrently (double step snapshot).
+        WorkflowRequest workflowRequest = requestService.findByIdForUpdate(requestId)
+                .orElseThrow(() -> new WorkflowRequestNotFoundException(requestId));
 
-        if (request.getOverallStatus() != OverallStatus.DRAFT) {
+        if (workflowRequest.getOverallStatus() != OverallStatus.DRAFT) {
             throw new InvalidWorkflowRequestException("Only draft requests can be submitted: " + requestId);
         }
 
-        if (request.getEntityId() != null
+        if (workflowRequest.getEntityId() != null
                 && requestService.existsByEntityTypeAndEntityIdAndOverallStatusIn(
-                        request.getEntityType(), request.getEntityId(), IN_FLIGHT_STATUSES)) {
+                workflowRequest.getEntityType(), workflowRequest.getEntityId(), IN_FLIGHT_STATUSES)) {
             throw new InvalidWorkflowRequestException(
-                    "A request is already in progress for " + request.getEntityType() + "/" + request.getEntityId());
+                    "A request is already in progress for " + workflowRequest.getEntityType() + "/" + workflowRequest.getEntityId());
         }
 
-        WorkflowDefinition definition = definitionService.findById(request.getDefinitionId())
-                .orElseThrow(() -> new WorkflowDefinitionNotFoundException(request.getDefinitionId()));
+        WorkflowDefinition definition = definitionService.findById(workflowRequest.getDefinitionId())
+                .orElseThrow(() -> new WorkflowDefinitionNotFoundException(workflowRequest.getDefinitionId()));
 
         List<WorkflowDefinitionStep> definitionSteps = definitionStepService
                 .findByDefinitionIdOrderByStepOrderAsc(definition.getDefinitionId());
@@ -112,7 +110,7 @@ public class WorkflowRequestServiceFacadeImpl implements WorkflowRequestServiceF
         List<WorkflowRequestStep> steps = new ArrayList<>();
         for (WorkflowDefinitionStep definitionStep : definitionSteps) {
             WorkflowRequestStep step = requestStepMapper.toEntity(definitionStep);
-            step.setRequestId(request.getRequestId());
+            step.setRequestId(workflowRequest.getRequestId());
             step.setSlaDueAt(now.plus(Duration.ofHours(definitionStep.getSlaHours())));
             step.setStatus(definitionStep.getStepOrder() == firstStepOrder
                     ? RequestStepStatus.ACTIVE
@@ -121,13 +119,12 @@ public class WorkflowRequestServiceFacadeImpl implements WorkflowRequestServiceF
         }
         requestStepService.saveAll(steps);
 
-        request.setOverallStatus(OverallStatus.IN_PROGRESS);
-        request.setCurrentStep(firstStepOrder);
+        workflowRequest.setOverallStatus(OverallStatus.IN_PROGRESS);
+        workflowRequest.setCurrentStep(firstStepOrder);
 
-        recordHistory(request.getRequestId(), null, request.getRequestedBy(), request.getRequesterName(),
-                OverallStatus.DRAFT.name(), OverallStatus.IN_PROGRESS.name(), null, now);
+        events.publishEvent(WorkflowTransitionEvent.submitted(workflowRequest));
 
-        return requestMapper.toDto(request, steps);
+        return requestMapper.toDto(workflowRequest, steps);
     }
 
     @Override
@@ -154,6 +151,12 @@ public class WorkflowRequestServiceFacadeImpl implements WorkflowRequestServiceF
 
     @Override
     public WorkflowRequestDto decide(UUID requestStepId, WorkflowRequestStepDecisionRequest decision) {
+        UUID requestId = requestStepService.findRequestIdByStepId(requestStepId)
+                .orElseThrow(() -> new WorkflowRequestStepNotFoundException(requestStepId));
+
+        WorkflowRequest request = requestService.findByIdForUpdate(requestId)
+                .orElseThrow(() -> new WorkflowRequestNotFoundException(requestId));
+
         WorkflowRequestStep step = requestStepService.findById(requestStepId)
                 .orElseThrow(() -> new WorkflowRequestStepNotFoundException(requestStepId));
 
@@ -182,17 +185,13 @@ public class WorkflowRequestServiceFacadeImpl implements WorkflowRequestServiceF
         step.setComment(decision.comment());
         step.setDecidedAt(now);
 
-        WorkflowRequest request = findOrThrow(step.getRequestId());
-
         if (!decision.approved()) {
             step.setStatus(RequestStepStatus.REJECTED);
             request.setOverallStatus(OverallStatus.REJECTED);
             request.setCompletedAt(now);
 
-            recordHistory(request.getRequestId(), step.getRequestStepId(), decision.decidedBy(), decision.deciderName(),
-                    RequestStepStatus.ACTIVE.name(), RequestStepStatus.REJECTED.name(), decision.comment(), now);
-            recordHistory(request.getRequestId(), null, decision.decidedBy(), decision.deciderName(),
-                    OverallStatus.IN_PROGRESS.name(), OverallStatus.REJECTED.name(), null, now);
+            events.publishEvent(WorkflowTransitionEvent.stepRejected(step, decision.decidedBy(), decision.deciderName()));
+            events.publishEvent(WorkflowTransitionEvent.requestRejected(request, decision.decidedBy(), decision.deciderName()));
             publishOutboxEvent(request, OutboxEventType.WORKFLOW_REJECTED, now);
 
             return requestMapper.toDto(request, requestStepService.findByRequestIdOrderByStepOrderAsc(request.getRequestId()));
@@ -207,8 +206,7 @@ public class WorkflowRequestServiceFacadeImpl implements WorkflowRequestServiceF
         }
 
         step.setStatus(RequestStepStatus.APPROVED);
-        recordHistory(request.getRequestId(), step.getRequestStepId(), decision.decidedBy(), decision.deciderName(),
-                RequestStepStatus.ACTIVE.name(), RequestStepStatus.APPROVED.name(), decision.comment(), now);
+        events.publishEvent(WorkflowTransitionEvent.stepApproved(step, decision.decidedBy(), decision.deciderName()));
 
         List<WorkflowRequestStep> siblings = requestStepService
                 .findByRequestIdAndStepOrder(request.getRequestId(), step.getStepOrder());
@@ -228,8 +226,7 @@ public class WorkflowRequestServiceFacadeImpl implements WorkflowRequestServiceF
         if (nextStepOrder == null) {
             request.setOverallStatus(OverallStatus.APPROVED);
             request.setCompletedAt(now);
-            recordHistory(request.getRequestId(), null, decision.decidedBy(), decision.deciderName(),
-                    OverallStatus.IN_PROGRESS.name(), OverallStatus.APPROVED.name(), null, now);
+            events.publishEvent(WorkflowTransitionEvent.requestApproved(request, decision.decidedBy(), decision.deciderName()));
             publishOutboxEvent(request, OutboxEventType.WORKFLOW_APPROVED, now);
         } else {
             request.setCurrentStep(nextStepOrder);
@@ -237,26 +234,11 @@ public class WorkflowRequestServiceFacadeImpl implements WorkflowRequestServiceF
                     .filter(s -> s.getStepOrder().equals(nextStepOrder))
                     .forEach(s -> {
                         s.setStatus(RequestStepStatus.ACTIVE);
-                        recordHistory(request.getRequestId(), s.getRequestStepId(), decision.decidedBy(), decision.deciderName(),
-                                RequestStepStatus.PENDING.name(), RequestStepStatus.ACTIVE.name(), null, now);
+                        events.publishEvent(WorkflowTransitionEvent.stepActivated(s, decision.decidedBy(), decision.deciderName()));
                     });
         }
 
         return requestMapper.toDto(request, allSteps);
-    }
-
-    private void recordHistory(UUID requestId, UUID requestStepId, UUID actorId, String actorName,
-            String fromStatus, String toStatus, String comment, Instant occurredAt) {
-        ApprovalHistory history = new ApprovalHistory();
-        history.setRequestId(requestId);
-        history.setRequestStepId(requestStepId);
-        history.setActorId(actorId);
-        history.setActorName(actorName);
-        history.setFromStatus(fromStatus);
-        history.setToStatus(toStatus);
-        history.setComment(comment);
-        history.setOccurredAt(occurredAt);
-        historyService.save(history);
     }
 
     private void publishOutboxEvent(WorkflowRequest request, OutboxEventType eventType, Instant occurredAt) {

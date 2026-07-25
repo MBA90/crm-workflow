@@ -57,9 +57,6 @@ public class ApprovalHistory {
     @Column(name = "to_status", nullable = false, length = 20)
     private String toStatus;
 
-    @Column(name = "comment", columnDefinition = "TEXT")
-    private String comment;
-
     @Column(name = "occurred_at", nullable = false)
     private Instant occurredAt;
 }

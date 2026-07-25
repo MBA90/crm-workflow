@@ -11,7 +11,6 @@ public record ApprovalHistoryDto(
         String actorName,
         String fromStatus,
         String toStatus,
-        String comment,
         Instant occurredAt
 ) {
 }

@@ -6,6 +6,7 @@ import com.crm.workflow.repository.WorkflowRequestRepository;
 import com.crm.workflow.service.WorkflowRequestService;
 import lombok.RequiredArgsConstructor;
 import org.springframework.stereotype.Service;
+import org.springframework.transaction.annotation.Propagation;
 import org.springframework.transaction.annotation.Transactional;
 
 import java.util.Collection;
@@ -29,6 +30,12 @@ public class WorkflowRequestServiceImpl implements WorkflowRequestService {
     @Transactional(readOnly = true)
     public Optional<WorkflowRequest> findById(UUID requestId) {
         return requestRepository.findById(requestId);
+    }
+
+    @Override
+    @Transactional(propagation = Propagation.MANDATORY)
+    public Optional<WorkflowRequest> findByIdForUpdate(UUID requestId) {
+        return requestRepository.findByIdForUpdate(requestId);
     }
 
     @Override
