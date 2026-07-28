@@ -7,8 +7,6 @@ import java.util.UUID;
 
 public record WorkflowRequestStepDecisionRequest(
         @NotNull Boolean approved,
-        @NotNull UUID decidedBy,
-        @NotBlank String deciderName,
         String comment
 ) {
 }

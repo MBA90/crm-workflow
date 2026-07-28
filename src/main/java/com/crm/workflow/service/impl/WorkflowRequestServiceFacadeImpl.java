@@ -1,5 +1,7 @@
 package com.crm.workflow.service.impl;
 
+import com.crm.workflow.config.SecurityUtil;
+import com.crm.workflow.config.UserPrincipal;
 import com.crm.workflow.domain.OutboxEvent;
 import com.crm.workflow.domain.WorkflowDefinition;
 import com.crm.workflow.domain.WorkflowDefinitionStep;
@@ -62,6 +64,8 @@ public class WorkflowRequestServiceFacadeImpl implements WorkflowRequestServiceF
                 .findByEntityTypeAndActionAndActiveTrue(createRequest.entityType(), createRequest.action())
                 .orElseThrow(() -> new WorkflowDefinitionNotFoundException(createRequest.entityType(), createRequest.action()));
 
+        UserPrincipal principal = SecurityUtil.getUserPrincipal();
+
         WorkflowRequest request = new WorkflowRequest();
         request.setDefinitionId(definition.getDefinitionId());
         request.setEntityType(createRequest.entityType().name());
@@ -69,8 +73,8 @@ public class WorkflowRequestServiceFacadeImpl implements WorkflowRequestServiceF
         request.setAction(createRequest.action());
         request.setPayload(createRequest.payload());
         request.setOverallStatus(OverallStatus.DRAFT);
-        request.setRequestedBy(createRequest.requestedBy());
-        request.setRequesterName(createRequest.requesterName());
+        request.setRequestedBy(principal.userId());
+        request.setRequesterName(principal.name());
 
         request = requestService.save(request);
         events.publishEvent(WorkflowTransitionEvent.created(request));
@@ -164,7 +168,9 @@ public class WorkflowRequestServiceFacadeImpl implements WorkflowRequestServiceF
             throw new InvalidWorkflowRequestException("Step is not active: " + requestStepId);
         }
 
-        if (stepDecisionService.existsByRequestStepIdAndDecidedBy(requestStepId, decision.decidedBy())) {
+        UserPrincipal principal = SecurityUtil.getUserPrincipal();
+
+        if (stepDecisionService.existsByRequestStepIdAndDecidedBy(requestStepId, principal.userId())) {
             throw new InvalidWorkflowRequestException(
                     "Approver has already decided on this step: " + requestStepId);
         }
@@ -173,15 +179,15 @@ public class WorkflowRequestServiceFacadeImpl implements WorkflowRequestServiceF
 
         WorkflowStepDecision vote = new WorkflowStepDecision();
         vote.setRequestStepId(requestStepId);
-        vote.setDecidedBy(decision.decidedBy());
-        vote.setDeciderName(decision.deciderName());
+        vote.setDecidedBy(principal.userId());
+        vote.setDeciderName(principal.name());
         vote.setDecision(decision.approved() ? DecisionOutcome.APPROVED : DecisionOutcome.REJECTED);
         vote.setComment(decision.comment());
         vote.setDecidedAt(now);
         stepDecisionService.save(vote);
 
-        step.setDecidedBy(decision.decidedBy());
-        step.setDeciderName(decision.deciderName());
+        step.setDecidedBy(principal.userId());
+        step.setDeciderName(principal.name());
         step.setComment(decision.comment());
         step.setDecidedAt(now);
 
@@ -190,8 +196,8 @@ public class WorkflowRequestServiceFacadeImpl implements WorkflowRequestServiceF
             request.setOverallStatus(OverallStatus.REJECTED);
             request.setCompletedAt(now);
 
-            events.publishEvent(WorkflowTransitionEvent.stepRejected(step, decision.decidedBy(), decision.deciderName()));
-            events.publishEvent(WorkflowTransitionEvent.requestRejected(request, decision.decidedBy(), decision.deciderName()));
+            events.publishEvent(WorkflowTransitionEvent.stepRejected(step, principal.userId(), principal.name()));
+            events.publishEvent(WorkflowTransitionEvent.requestRejected(request, principal.userId(), principal.name()));
             publishOutboxEvent(request, OutboxEventType.WORKFLOW_REJECTED, now);
 
             return requestMapper.toDto(request, requestStepService.findByRequestIdOrderByStepOrderAsc(request.getRequestId()));
@@ -206,7 +212,7 @@ public class WorkflowRequestServiceFacadeImpl implements WorkflowRequestServiceF
         }
 
         step.setStatus(RequestStepStatus.APPROVED);
-        events.publishEvent(WorkflowTransitionEvent.stepApproved(step, decision.decidedBy(), decision.deciderName()));
+        events.publishEvent(WorkflowTransitionEvent.stepApproved(step, principal.userId(), principal.name()));
 
         List<WorkflowRequestStep> siblings = requestStepService
                 .findByRequestIdAndStepOrder(request.getRequestId(), step.getStepOrder());
@@ -226,7 +232,7 @@ public class WorkflowRequestServiceFacadeImpl implements WorkflowRequestServiceF
         if (nextStepOrder == null) {
             request.setOverallStatus(OverallStatus.APPROVED);
             request.setCompletedAt(now);
-            events.publishEvent(WorkflowTransitionEvent.requestApproved(request, decision.decidedBy(), decision.deciderName()));
+            events.publishEvent(WorkflowTransitionEvent.requestApproved(request, principal.userId(), principal.name()));
             publishOutboxEvent(request, OutboxEventType.WORKFLOW_APPROVED, now);
         } else {
             request.setCurrentStep(nextStepOrder);
@@ -234,7 +240,7 @@ public class WorkflowRequestServiceFacadeImpl implements WorkflowRequestServiceF
                     .filter(s -> s.getStepOrder().equals(nextStepOrder))
                     .forEach(s -> {
                         s.setStatus(RequestStepStatus.ACTIVE);
-                        events.publishEvent(WorkflowTransitionEvent.stepActivated(s, decision.decidedBy(), decision.deciderName()));
+                        events.publishEvent(WorkflowTransitionEvent.stepActivated(s, principal.userId(), principal.name()));
                     });
         }
 
