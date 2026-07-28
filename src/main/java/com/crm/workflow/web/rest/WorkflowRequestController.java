@@ -1,5 +1,6 @@
 package com.crm.workflow.web.rest;
 
+import com.crm.workflow.config.SecurityRoles;
 import com.crm.workflow.domain.enums.OverallStatus;
 import com.crm.workflow.dto.request.WorkflowRequestCreateRequest;
 import com.crm.workflow.dto.request.WorkflowRequestStepDecisionRequest;
@@ -8,6 +9,7 @@ import com.crm.workflow.service.WorkflowRequestServiceFacade;
 import jakarta.validation.Valid;
 import lombok.RequiredArgsConstructor;
 import org.springframework.http.HttpStatus;
+import org.springframework.security.access.prepost.PreAuthorize;
 import org.springframework.web.bind.annotation.GetMapping;
 import org.springframework.web.bind.annotation.PathVariable;
 import org.springframework.web.bind.annotation.PostMapping;
@@ -29,11 +31,13 @@ public class WorkflowRequestController {
 
     @PostMapping
     @ResponseStatus(HttpStatus.CREATED)
+    @PreAuthorize("hasRole('" + SecurityRoles.SALES_REP + "')")
     public WorkflowRequestDto create(@Valid @RequestBody WorkflowRequestCreateRequest request) {
         return workflowRequestService.create(request);
     }
 
     @PostMapping("/{requestId}/submit")
+    @PreAuthorize("hasRole('" + SecurityRoles.SALES_REP + "')")
     public WorkflowRequestDto submit(@PathVariable UUID requestId) {
         return workflowRequestService.submit(requestId);
     }
@@ -49,6 +53,7 @@ public class WorkflowRequestController {
     }
 
     @PostMapping("/steps/{requestStepId}/decide")
+    @PreAuthorize("hasRole('" + SecurityRoles.SALES_MANAGER + "')")
     public WorkflowRequestDto decide(
             @PathVariable UUID requestStepId,
             @Valid @RequestBody WorkflowRequestStepDecisionRequest decision) {
