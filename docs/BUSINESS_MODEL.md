@@ -90,6 +90,7 @@ actions.
 | **Recorded accountability** | Each request-, step-, and decision-level transition is written to an append-only `approval_history` ledger. |
 | **Flexible decision rules** | Steps support single-approver, unanimous (all), and quorum (N approving votes) rules, and steps sharing an order run in parallel. |
 | **Concurrency safety** | For an action tied to an existing entity, a new request cannot be submitted while another request for that same entity is in progress. |
+| **Verified actor identity** | Callers authenticate with an OAuth2 bearer token issued by Keycloak; the requester on a new request and the decider on a step decision are taken from the verified token, not from client-supplied input. |
 
 ---
 
@@ -258,25 +259,28 @@ each request was decided.
 
 ## 12. REST API Surface
 
+Every endpoint below requires a valid bearer token; the **Required role** column is the
+role the caller's token must carry for that specific action.
+
 **Workflow Definitions** — `/api/workflow-definitions`
 
-| Method & path | Purpose |
-|---------------|---------|
-| `POST /` | Create a definition (with its steps); assigned the next version, created inactive. |
-| `GET /{definitionId}` | Fetch a definition and its steps. |
-| `GET /?entityType=&action=` | List all versions for an entity type + action (newest first). |
-| `GET /active?entityType=&action=` | Fetch the single active definition for an entity type + action. |
-| `POST /{definitionId}/activate` | Activate this definition (deactivating the previously active one). |
+| Method & path | Purpose | Required role |
+|---------------|---------|----------------|
+| `POST /` | Create a definition (with its steps); assigned the next version, created inactive. | `ORG_ADMIN` |
+| `GET /{definitionId}` | Fetch a definition and its steps. | `ORG_ADMIN` |
+| `GET /?entityType=&action=` | List all versions for an entity type + action (newest first). | `ORG_ADMIN` |
+| `GET /active?entityType=&action=` | Fetch the single active definition for an entity type + action. | `ORG_ADMIN` |
+| `POST /{definitionId}/activate` | Activate this definition (deactivating the previously active one). | `ORG_ADMIN` |
 
 **Workflow Requests** — `/api/workflow-requests`
 
-| Method & path | Purpose |
-|---------------|---------|
-| `POST /` | Create a request in `DRAFT`; the active definition for the request's entity type + action is resolved automatically. |
-| `POST /{requestId}/submit` | Submit a draft: snapshot steps, activate the first order, move to `IN_PROGRESS`. |
-| `GET /{requestId}` | Fetch a request and its steps. |
-| `GET /?statuses=` | List requests filtered by overall status. |
-| `POST /steps/{requestStepId}/decide` | Record an approve/reject decision on an active step. |
+| Method & path | Purpose | Required role |
+|---------------|---------|----------------|
+| `POST /` | Create a request in `DRAFT`; the active definition for the request's entity type + action is resolved automatically; the requester is taken from the caller's token. | `SALES_REP` |
+| `POST /{requestId}/submit` | Submit a draft: snapshot steps, activate the first order, move to `IN_PROGRESS`. | `SALES_REP` |
+| `GET /{requestId}` | Fetch a request and its steps. | any authenticated caller |
+| `GET /?statuses=` | List requests filtered by overall status. | any authenticated caller |
+| `POST /steps/{requestStepId}/decide` | Record an approve/reject decision on an active step; the decider is taken from the caller's token. | `SALES_MANAGER` |
 
 ---
 
@@ -310,7 +314,6 @@ logic. They are captured here so the document does not overstate current behavio
 | **Delegation / assignment** | `assignedTo` and `delegateTo` columns exist on request steps but are not set or used by any operation. |
 | **`CANCELLED` / `SKIPPED` states** | Defined in the model but not produced by any current operation. |
 | **Outbox publishing** | Outcome events are written to the outbox, but no relay publishes them to an external broker. |
-| **Identity enforcement** | Actor and approver ids and roles are stored (intended to hold identity-provider subjects and role names), but the service does not authenticate callers or enforce roles; these values are supplied by the caller. |
 
 ---
 
