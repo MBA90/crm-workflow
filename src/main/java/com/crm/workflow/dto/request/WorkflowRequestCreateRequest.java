@@ -12,8 +12,6 @@ public record WorkflowRequestCreateRequest(
         @NotNull EntityType entityType,
         UUID entityId,
         @NotNull WorkflowAction action,
-        @NotNull JsonNode payload,
-        @NotNull UUID requestedBy,
-        @NotBlank String requesterName
+        @NotNull JsonNode payload
 ) {
 }
