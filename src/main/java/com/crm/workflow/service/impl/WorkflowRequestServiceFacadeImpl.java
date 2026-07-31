@@ -256,6 +256,7 @@ public class WorkflowRequestServiceFacadeImpl implements WorkflowRequestServiceF
         }
         payload.put("action", request.getAction().name());
         payload.put("occurredAt", occurredAt.toString());
+        payload.set("entityPayload", request.getPayload());
 
         OutboxEvent event = new OutboxEvent();
         event.setAggregateId(request.getRequestId());
