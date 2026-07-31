@@ -67,6 +67,15 @@ public class OutboxEvent {
     @Column(name = "published_at")
     private Instant publishedAt;
 
+    @Column(name = "attempt_count", nullable = false)
+    private int attemptCount = 0;
+
+    @Column(name = "last_error", length = 2000)
+    private String lastError;
+
+    @Column(name = "last_attempt_at")
+    private Instant lastAttemptAt;
+
     @PrePersist
     void onCreate() {
         if (createdAt == null) {

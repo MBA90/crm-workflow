@@ -13,5 +13,7 @@
     <include file="db/changelog/changes/2026-07-24-07-create-workflow-step-decisions.xml" relativeToChangelogFile="false"/>
     <include file="db/changelog/changes/2026-07-24-08-create-approval-history.xml" relativeToChangelogFile="false"/>
     <include file="db/changelog/changes/2026-07-24-09-create-outbox.xml" relativeToChangelogFile="false"/>
+    <include file="db/changelog/changes/2026-07-30-10-alter-outbox-add-retry-columns.xml" relativeToChangelogFile="false"/>
+    <include file="db/changelog/changes/2026-07-30-11-create-shedlock.xml" relativeToChangelogFile="false"/>
 
 </databaseChangeLog>

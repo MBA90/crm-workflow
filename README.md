@@ -9,7 +9,8 @@ managed by Liquibase.
 ## Tech Stack
 
 - Java 21
-- Spring Boot 3.5.15 (Web, Data JPA, Validation, Security, OAuth2 Resource Server)
+- Spring Boot 3.5.15 (Web, Data JPA, Validation, Security, OAuth2 Resource Server, OAuth2 Client)
+- Spring Cloud OpenFeign 2025.0.3 (declarative HTTP client for outbound calls to crm-account)
 - PostgreSQL (`postgresql` JDBC driver)
 - Liquibase (schema migrations)
 - MapStruct 1.5.5 (entity/DTO mapping)
@@ -146,6 +147,97 @@ via `@PreAuthorize`:
 | `SALES_MANAGER`  | Decide (approve/reject) a request step                    |
 | *any authenticated user* | View existing workflow requests                    |
 
+## 🔗 Outbound calls to crm-account (OAuth2 Client Credentials + Feign)
+
+Everything above is about crm-workflow as a **resource server**, validating tokens on inbound
+requests. This section is the opposite direction: crm-workflow is also an OAuth2 **client**
+of crm-account. The outbox poller (`OutboxPollingJob` → `OutboxAccountCreationProcessor`)
+pushes approved workflow requests to crm-account's `/api/accounts` endpoint and marks them
+processed via `/api/processed-events`. There's no end user in that flow — it runs from a
+scheduled background job — so it authenticates with Keycloak using the **`client_credentials`**
+grant, not a forwarded user token.
+
+### 1. Token acquisition — `OAuth2ClientCredentialsConfig`
+
+This class wires the generic Spring Security OAuth2 client machinery and is deliberately
+**not** specific to crm-account — it doesn't hardcode any registration id:
+
+| Bean | Role |
+|---|---|
+| `OAuth2AuthorizedClientService` | Caches issued tokens in memory, keyed by registration id + principal. |
+| `OAuth2AuthorizedClientManager` | Configured with the `clientCredentials()` provider only (no auth-code, no user delegation). Fetches a token from Keycloak on first use and transparently refreshes it as it nears expiry. |
+
+Any current or future entry under `spring.security.oauth2.client.registration.*` can obtain a
+token through this one manager — it's not wired to crm-account specifically, crm-account is
+just the only registration that exists today.
+
+### 2. Registration — `application.yaml`
+
+```yaml
+spring:
+  security:
+    oauth2:
+      client:
+        registration:
+          crm-account:                       # registration id — must match the Feign client's `name`
+            provider: keycloak
+            client-id: ${CRM_ACCOUNT_CLIENT_ID:crm-system-clinet}
+            client-secret: ${CRM_ACCOUNT_CLIENT_SECRET:...}
+            authorization-grant-type: client_credentials
+        provider:
+          keycloak:
+            token-uri: ${KEYCLOAK_TOKEN_URI:http://localhost:8180/realms/crm-realm/protocol/openid-connect/token}
+
+clients:
+  crm-account:
+    base-url: ${CRM_ACCOUNT_BASE_URL:http://localhost:8202}
+```
+
+`crm-account` here is a **confidential Keycloak client** (it has a secret, unlike the
+resource-server side which only ever *verifies* tokens). Override per environment with
+`CRM_ACCOUNT_CLIENT_ID`, `CRM_ACCOUNT_CLIENT_SECRET`, `KEYCLOAK_TOKEN_URI`, and
+`CRM_ACCOUNT_BASE_URL`.
+
+### 3. Attaching the token to requests — `OAuth2FeignClientConfig`
+
+This is a Feign `RequestInterceptor` factory, and it is **intentionally not annotated with
+`@Configuration`**. Spring Cloud OpenFeign treats a class passed to
+`@FeignClient(configuration = ...)` as configuration scoped to *that Feign client's own
+isolated child context*. If the class carried `@Configuration`, component scanning would
+*also* register it as a normal application bean, and its `RequestInterceptor` would leak into
+every Feign client in the app instead of just the ones that opt in.
+
+At request time, the interceptor:
+
+1. Reads the calling Feign client's own name off the outgoing request:
+   `requestTemplate.feignTarget().name()`.
+2. Uses that name directly as the OAuth2 **client registration id**
+   (`OAuth2AuthorizeRequest.withClientRegistrationId(registrationId)`).
+3. Asks the shared `OAuth2AuthorizedClientManager` for a valid access token (fetches/refreshes
+   against Keycloak if the cached one is missing or expiring).
+4. Sets the `Authorization: Bearer <token>` header on the outgoing Feign request.
+
+Because the registration id comes from the Feign client's `name` rather than a hardcoded
+constant, **`OAuth2FeignClientConfig` is generic and reusable**: any future Feign client can
+opt into bearer-token auth by pointing `configuration = OAuth2FeignClientConfig.class` and
+giving the client the same `name` as its `spring.security.oauth2.client.registration` entry —
+no new interceptor class needed.
+
+### 4. The Feign client contract
+
+A Feign client interface declares only the outbound HTTP operations needed, with a target URL
+and this shared auth config attached. Its `name` doubles as the OAuth2 registration id, so the
+two must stay in sync or token acquisition fails. The URL is a plain configured address, not
+service discovery.
+
+### Config reference
+
+| Property | Purpose | Default | Env override |
+|---|---|---|---|
+| `spring.security.oauth2.client.registration.crm-account.client-id` | Keycloak client id for the client-credentials grant | `crm-system-clinet` | `CRM_ACCOUNT_CLIENT_ID` |
+| `spring.security.oauth2.client.registration.crm-account.client-secret` | Keycloak client secret | *(set in yaml)* | `CRM_ACCOUNT_CLIENT_SECRET` |
+| `spring.security.oauth2.client.provider.keycloak.token-uri` | Keycloak token endpoint used to mint the client-credentials token | `http://localhost:8180/realms/crm-realm/protocol/openid-connect/token` | `KEYCLOAK_TOKEN_URI` |
+| `clients.crm-account.base-url` | Base URL the `AccountFeignClient` sends requests to | `http://localhost:8202` | `CRM_ACCOUNT_BASE_URL` |
 
 ## CI/CD
 
