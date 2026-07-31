@@ -36,8 +36,8 @@ spring:
         registration:
           crm-account:
             provider: keycloak
-            client-id: ${CRM_ACCOUNT_CLIENT_ID:crm-system-clinet}
-            client-secret: ${CRM_ACCOUNT_CLIENT_SECRET:olZx7Bd5MY3S6Dgh567uEeRYxgcxNWN1}
+            client-id: ${CRM_SYSTEM_CLIENT_ID:crm-system-clinet}
+            client-secret: ${CRM_SYSTEM_CLIENT_SECRET:olZx7Bd5MY3S6Dgh567uEeRYxgcxNWN1}
             authorization-grant-type: client_credentials
         provider:
           keycloak:
