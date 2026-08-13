@@ -1,7 +1,7 @@
 package com.crm.workflow.service.impl;
 
-import com.crm.workflow.config.SecurityUtil;
-import com.crm.workflow.config.UserPrincipal;
+import com.crm.lib.security.SecurityUtil;
+import com.crm.lib.security.UserPrincipal;
 import com.crm.workflow.domain.OutboxEvent;
 import com.crm.workflow.domain.WorkflowDefinition;
 import com.crm.workflow.domain.WorkflowDefinitionStep;
