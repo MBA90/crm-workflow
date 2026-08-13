@@ -16,8 +16,15 @@
 		<mapstruct.version>1.5.5.Final</mapstruct.version>
 		<shedlock.version>7.7.0</shedlock.version>
 		<spring-cloud.version>2025.0.3</spring-cloud.version>
+		<crm-lib.version>1.0.0</crm-lib.version>
 	</properties>
 	<dependencies>
+		<!-- Shared JWT -> UserPrincipal identity model; see the crm-lib repository -->
+		<dependency>
+			<groupId>com.crm</groupId>
+			<artifactId>crm-lib</artifactId>
+			<version>${crm-lib.version}</version>
+		</dependency>
 		<dependency>
 			<groupId>org.springframework.boot</groupId>
 			<artifactId>spring-boot-starter-data-jpa</artifactId>

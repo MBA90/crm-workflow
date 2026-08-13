@@ -1,6 +1,6 @@
 package com.crm.workflow.web.rest;
 
-import com.crm.workflow.config.SecurityRoles;
+import com.crm.lib.security.SecurityRoles;
 import com.crm.workflow.domain.enums.OverallStatus;
 import com.crm.workflow.dto.request.WorkflowRequestCreateRequest;
 import com.crm.workflow.dto.request.WorkflowRequestStepDecisionRequest;
