@@ -43,12 +43,41 @@ spring:
           keycloak:
             token-uri: ${KEYCLOAK_TOKEN_URI:http://localhost:8180/realms/crm-realm/protocol/openid-connect/token}
 
+  cloud:
+    openfeign:
+      circuitbreaker:
+        enabled: true
+      client:
+        config:
+          crm-account:
+            connect-timeout: 3000
+            read-timeout: 10000
+    circuitbreaker:
+      resilience4j:
+        disable-threadpool: true
+
+resilience4j:
+  circuitbreaker:
+    configs:
+      default:
+        sliding-window-size: 10
+        minimum-number-of-calls: 2
+        failure-rate-threshold: 100
+        wait-duration-in-open-state: 120s
+        permitted-number-of-calls-in-half-open-state: 2
+        automatic-transition-from-open-to-half-open-enabled: true
+        record-failure-predicate: com.crm.lib.config.resilience.CircuitBreakerFailurePredicate
+    instances:
+      crm-account:
+        base-config: default
+
 server:
   port: 8401
 
 logging:
   level:
     org.hibernate.orm.connections.pooling: warn
+    com.crm.lib.config.resilience: info
 
 clients:
   crm-account:
